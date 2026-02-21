@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>手势控制粒子特效</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: "Segoe UI", "PingFang SC", system-ui, sans-serif;
+      background: radial-gradient(circle at center, #161b2f 0%, #07090f 75%);
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      touch-action: none;
+    }
+    #camera {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: min(28vw, 260px);
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      opacity: 0.72;
+      transform: scaleX(-1);
+      z-index: 4;
+    }
+    .hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      padding: 10px 14px;
+      color: #f5f8ff;
+      line-height: 1.5;
+      font-size: 14px;
+    }
+    .hud b { color: #89f2ff; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <video id="camera" autoplay playsinline muted></video>
+  <div class="hud">
+    <div><b>手势控制粒子特效</b></div>
+    <div>食指移动：控制发射位置</div>
+    <div>拇指 + 食指捏合：增强喷射强度</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const video = document.getElementById('camera');
+
+    const pointer = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5, active: false, pinch: 0 };
+    const particles = [];
+    const maxParticles = 800;
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      canvas.style.width = window.innerWidth + 'px';
+      canvas.style.height = window.innerHeight + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function spawnParticle(x, y, intensity) {
+      if (particles.length > maxParticles) {
+        particles.splice(0, particles.length - maxParticles);
+      }
+      const speed = 0.8 + Math.random() * 2.4 + intensity * 2.2;
+      const angle = Math.random() * Math.PI * 2;
+      const hue = 180 + Math.random() * 120;
+      particles.push({
+        x, y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.8,
+        life: 50 + Math.random() * 45,
+        maxLife: 95,
+        size: 1.2 + Math.random() * 2.8 + intensity,
+        hue
+      });
+    }
+
+    function updateParticles() {
+      ctx.fillStyle = 'rgba(6, 8, 15, 0.2)';
+      ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+      if (pointer.active) {
+        const burst = 4 + Math.floor(pointer.pinch * 14);
+        for (let i = 0; i < burst; i++) {
+          const jitter = 8 + pointer.pinch * 20;
+          spawnParticle(
+            pointer.x + (Math.random() - 0.5) * jitter,
+            pointer.y + (Math.random() - 0.5) * jitter,
+            pointer.pinch
+          );
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= 1;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+
+        p.vy += 0.015;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vx *= 0.985;
+        p.vy *= 0.985;
+
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.beginPath();
+        ctx.fillStyle = `hsla(${p.hue}, 100%, 65%, ${alpha})`;
+        ctx.shadowColor = `hsla(${p.hue}, 100%, 70%, ${alpha * 0.8})`;
+        ctx.shadowBlur = 12 + p.size * 4;
+        ctx.arc(p.x, p.y, p.size * (0.45 + alpha), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function animate() {
+      updateParticles();
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.55
+    });
+
+    hands.onResults((results) => {
+      if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+        pointer.active = false;
+        return;
+      }
+
+      const hand = results.multiHandLandmarks[0];
+      const indexTip = hand[8];
+      const thumbTip = hand[4];
+
+      pointer.active = true;
+      pointer.x = (1 - indexTip.x) * window.innerWidth;
+      pointer.y = indexTip.y * window.innerHeight;
+
+      const dx = indexTip.x - thumbTip.x;
+      const dy = indexTip.y - thumbTip.y;
+      const distance = Math.hypot(dx, dy);
+      pointer.pinch = Math.max(0, Math.min(1, (0.16 - distance) / 0.12));
+    });
+
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({ image: video });
+      },
+      width: 960,
+      height: 540
+    });
+
+    camera.start().catch((err) => {
+      console.error(err);
+      const tip = document.createElement('div');
+      tip.className = 'hud';
+      tip.style.top = 'auto';
+      tip.style.bottom = '16px';
+      tip.textContent = '无法访问摄像头，请检查浏览器权限。';
+      document.body.appendChild(tip);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (pointer.active) return;
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+    });
+    canvas.addEventListener('pointerdown', () => {
+      if (!pointer.active) pointer.pinch = 0.8;
+    });
+    canvas.addEventListener('pointerup', () => {
+      if (!pointer.active) pointer.pinch = 0;
+    });
+  </script>
+</body>
+</html>
